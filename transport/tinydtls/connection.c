@@ -33,6 +33,8 @@ typedef struct _dtls_app_context_ {
     lwm2m_dtls_connection_t *connList;
 } dtls_app_context_t;
 
+static dtls_app_context_t appContext;
+
 static char *get_opaque_value(size_t *length, int size, lwm2m_data_t *dataP) {
     if (dataP != NULL && dataP->type == LWM2M_TYPE_OPAQUE) {
         char *buff;
@@ -251,7 +253,6 @@ static dtls_handler_t cb = {
 };
 
 dtls_context_t *get_dtls_context(lwm2m_context_t *lwm2mH, lwm2m_dtls_connection_t *connList) {
-    static dtls_app_context_t appContext;
     appContext.lwm2mH = lwm2mH;
     appContext.connList = connList;
     if (dtlsContext == NULL) {
@@ -262,6 +263,11 @@ dtls_context_t *get_dtls_context(lwm2m_context_t *lwm2mH, lwm2m_dtls_connection_
         dtls_set_handler(dtlsContext, &cb);
     }
     return dtlsContext;
+}
+
+void lwm2m_connection_set_list(lwm2m_dtls_connection_t *connList)
+{
+    appContext.connList = connList;
 }
 
 int get_port(struct sockaddr *x) {
@@ -473,16 +479,40 @@ lwm2m_dtls_connection_t *lwm2m_connection_create(lwm2m_dtls_connection_t *connLi
 }
 
 void lwm2m_connection_free(lwm2m_dtls_connection_t *connList) {
+    // dtls_free_context(dtlsContext);
+    // dtlsContext = NULL;
+    // while (connList != NULL) {
+    //     lwm2m_dtls_connection_t *nextP;
+
+    //     nextP = connList->next;
+    //     free(connList);
+
+    //     connList = nextP;
+    // }
+
+    /*
+     * dtls_free_context() may invoke send callbacks.
+     * Keep the callback list valid until it returns.
+     */
+    appContext.connList = connList;
+
     dtls_free_context(dtlsContext);
     dtlsContext = NULL;
-    while (connList != NULL) {
-        lwm2m_dtls_connection_t *nextP;
 
-        nextP = connList->next;
+    appContext.lwm2mH = NULL;
+    appContext.connList = NULL;
+
+    while (connList != NULL)
+    {
+        lwm2m_dtls_connection_t *nextP = connList->next;
+
+        free(connList->dtlsSession);
+        connList->dtlsSession = NULL;
+
         free(connList);
-
         connList = nextP;
     }
+
 }
 
 int lwm2m_connection_send(lwm2m_dtls_connection_t *connP, uint8_t *buffer, size_t length) {
@@ -541,10 +571,10 @@ int lwm2m_connection_rehandshake(lwm2m_dtls_connection_t *connP, bool sendCloseN
 
     // start a fresh handshake
     int result = dtls_connect(connP->dtlsContext, connP->dtlsSession);
-    if (result != 0) {
+    if (result < 0) {
         printf("error dtls reconnection %d\n", result);
     }
-    return result;
+    return 0;
 }
 
 uint8_t lwm2m_buffer_send(void *sessionH, uint8_t *buffer, size_t length, void *userdata) {
